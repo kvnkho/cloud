@@ -1,4 +1,9 @@
-import type { JwtOrgMembership } from './router';
+/**
+ * JWT org membership shape included in the token. Defined here (instead of
+ * importing from router.d.ts) to avoid a circular dependency between
+ * init.d.ts and router.d.ts.
+ */
+export type JwtOrgMembership = { orgId: string; role: string };
 
 export type TRPCContext = {
   env: Env;

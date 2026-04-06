@@ -1,11 +1,5 @@
 import type { TRPCContext } from './init';
 
-/**
- * JWT org membership shape included in the token. Re-declared here so
- * init.d.ts can reference it without importing from services/wasteland.
- */
-export type JwtOrgMembership = { orgId: string; role: string };
-
 export declare const wastelandRouter: import('@trpc/server').TRPCBuiltRouter<
   {
     ctx: TRPCContext;
