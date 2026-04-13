@@ -35,11 +35,6 @@ import {
   workerInstanceId,
 } from '@/lib/kiloclaw/instance-registry';
 import {
-  createCliRun,
-  markCliRunCancelled,
-  shouldPersistCliRunControllerStatus,
-} from '@/lib/kiloclaw/cli-runs';
-import {
   organizationMemberProcedure,
   organizationMemberMutationProcedure,
 } from '@/routers/organizations/utils';
@@ -1105,34 +1100,24 @@ export const organizationKiloclawRouter = createTRPCRouter({
     .mutation(async ({ ctx, input }) => {
       const instance = await requireOrgInstance(ctx.user.id, input.organizationId);
       const client = new KiloClawInternalClient();
+      const result = await client.startKiloCliRun(
+        ctx.user.id,
+        input.prompt,
+        workerInstanceId(instance)
+      );
 
-      let result: Awaited<ReturnType<KiloClawInternalClient['startKiloCliRun']>>;
-      try {
-        result = await client.startKiloCliRun(
-          ctx.user.id,
-          input.prompt,
-          workerInstanceId(instance)
-        );
-      } catch (err) {
-        if (err instanceof KiloClawApiError && err.statusCode === 409) {
-          const { message } = getKiloClawApiErrorPayload(err);
-          throw new TRPCError({
-            code: 'CONFLICT',
-            message: message ?? 'A kilo CLI run is already in progress',
-          });
-        }
-        throw err;
-      }
+      const [row] = await db
+        .insert(kiloclaw_cli_runs)
+        .values({
+          user_id: ctx.user.id,
+          instance_id: instance.id,
+          prompt: input.prompt,
+          status: 'running',
+          started_at: result.startedAt,
+        })
+        .returning({ id: kiloclaw_cli_runs.id });
 
-      const runId = await createCliRun({
-        userId: ctx.user.id,
-        instanceId: instance.id,
-        prompt: input.prompt,
-        startedAt: result.startedAt,
-        initiatedBy: 'user',
-      });
-
-      return { ...result, id: runId };
+      return { ...result, id: row.id };
     }),
 
   getKiloCliRunStatus: organizationMemberProcedure
@@ -1160,7 +1145,6 @@ export const organizationKiloclawRouter = createTRPCRouter({
           startedAt: null,
           completedAt: null,
           prompt: null,
-          initiatedBy: null,
         };
       }
 
@@ -1173,7 +1157,6 @@ export const organizationKiloclawRouter = createTRPCRouter({
           startedAt: row.started_at,
           completedAt: row.completed_at ?? null,
           prompt: row.prompt,
-          initiatedBy: row.initiated_by,
         };
       }
 
@@ -1183,7 +1166,11 @@ export const organizationKiloclawRouter = createTRPCRouter({
         workerInstanceId(instance)
       );
 
-      if (shouldPersistCliRunControllerStatus(row, controllerStatus)) {
+      if (
+        controllerStatus.hasRun &&
+        controllerStatus.status !== 'running' &&
+        controllerStatus.startedAt
+      ) {
         await db
           .update(kiloclaw_cli_runs)
           .set({
@@ -1205,7 +1192,6 @@ export const organizationKiloclawRouter = createTRPCRouter({
       return {
         ...controllerStatus,
         prompt: row.prompt,
-        initiatedBy: row.initiated_by,
       };
     }),
 
@@ -1213,35 +1199,24 @@ export const organizationKiloclawRouter = createTRPCRouter({
     .input(z.object({ organizationId: z.uuid(), runId: z.string().uuid() }))
     .mutation(async ({ ctx, input }) => {
       const instance = await requireOrgInstance(ctx.user.id, input.organizationId);
-      const [row] = await db
-        .select()
-        .from(kiloclaw_cli_runs)
-        .where(
-          and(
-            eq(kiloclaw_cli_runs.id, input.runId),
-            eq(kiloclaw_cli_runs.user_id, ctx.user.id),
-            eq(kiloclaw_cli_runs.instance_id, instance.id)
-          )
-        )
-        .limit(1);
-
-      if (!row) {
-        throw new TRPCError({ code: 'NOT_FOUND', message: 'CLI run not found' });
-      }
-
-      if (row.status !== 'running') {
-        return { ok: true };
-      }
-
       const client = new KiloClawInternalClient();
       const result = await client.cancelKiloCliRun(ctx.user.id, workerInstanceId(instance));
 
       if (result.ok) {
-        await markCliRunCancelled({
-          runId: input.runId,
-          userId: ctx.user.id,
-          instanceId: instance.id,
-        });
+        await db
+          .update(kiloclaw_cli_runs)
+          .set({
+            status: 'cancelled',
+            completed_at: new Date().toISOString(),
+          })
+          .where(
+            and(
+              eq(kiloclaw_cli_runs.id, input.runId),
+              eq(kiloclaw_cli_runs.user_id, ctx.user.id),
+              eq(kiloclaw_cli_runs.instance_id, instance.id),
+              eq(kiloclaw_cli_runs.status, 'running')
+            )
+          );
       }
 
       return result;
@@ -1256,10 +1231,8 @@ export const organizationKiloclawRouter = createTRPCRouter({
     )
     .query(async ({ ctx, input }) => {
       const instance = await getActiveOrgInstance(ctx.user.id, input.organizationId);
-      if (!instance) {
-        return { runs: [] };
-      }
-
+      if (!instance) return { runs: [] };
+      const limit = input.limit;
       const runs = await db
         .select()
         .from(kiloclaw_cli_runs)
@@ -1270,7 +1243,7 @@ export const organizationKiloclawRouter = createTRPCRouter({
           )
         )
         .orderBy(desc(kiloclaw_cli_runs.started_at))
-        .limit(input.limit);
+        .limit(limit);
 
       return { runs };
     }),
