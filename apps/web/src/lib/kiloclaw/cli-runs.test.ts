@@ -1,6 +1,10 @@
 import { describe, expect, it } from '@jest/globals';
 import { db } from '@/lib/drizzle';
-import { createCliRun, markCliRunCancelled, shouldPersistCliRunControllerStatus } from '@/lib/kiloclaw/cli-runs';
+import {
+  createCliRun,
+  markCliRunCancelled,
+  shouldPersistCliRunControllerStatus,
+} from '@/lib/kiloclaw/cli-runs';
 import { insertTestUser } from '@/tests/helpers/user.helper';
 import { kiloclaw_cli_runs, kiloclaw_instances } from '@kilocode/db/schema';
 import { eq } from 'drizzle-orm';

@@ -414,14 +414,14 @@ function sanitizeOpenclawConfigError(
     typeof (err as { code?: unknown }).code === 'string'
       ? (err as { code: string }).code
       : typeof err === 'object' &&
-            err !== null &&
-            'cause' in err &&
-            typeof (err as { cause: unknown }).cause === 'object' &&
-            (err as { cause: unknown }).cause !== null &&
-            'code' in (err as { cause: { code?: unknown } }).cause &&
-            typeof (err as { cause: { code?: unknown } }).cause.code === 'string'
-          ? (err as { cause: { code: string } }).cause.code
-          : undefined;
+          err !== null &&
+          'cause' in err &&
+          typeof (err as { cause: unknown }).cause === 'object' &&
+          (err as { cause: unknown }).cause !== null &&
+          'code' in (err as { cause: { code?: unknown } }).cause &&
+          typeof (err as { cause: { code?: unknown } }).cause.code === 'string'
+        ? (err as { cause: { code: string } }).cause.code
+        : undefined;
 
   console.error(`[platform] ${operation} failed:`, raw);
 
