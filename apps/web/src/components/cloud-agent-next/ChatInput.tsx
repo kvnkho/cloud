@@ -1,11 +1,11 @@
 'use client';
 
 import type { KeyboardEvent } from 'react';
-import { useState, useRef, useEffect, useMemo } from 'react';
+import { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { Button as UIButton } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverAnchor } from '@/components/ui/popover';
 import { Command, CommandList, CommandItem, CommandEmpty } from '@/components/ui/command';
-import { Send, Square } from 'lucide-react';
+import { Send, Square, Paperclip } from 'lucide-react';
 import type { SlashCommand } from '@/lib/cloud-agent/slash-commands';
 import { cn } from '@/lib/utils';
 import { BrowseCommandsDialog } from './BrowseCommandsDialog';
@@ -13,15 +13,20 @@ import { ModeCombobox, NEXT_MODE_OPTIONS } from '@/components/shared/ModeCombobo
 import { ModelCombobox, type ModelOption } from '@/components/shared/ModelCombobox';
 import { VariantCombobox } from '@/components/shared/VariantCombobox';
 import { MobileToolbarPopover } from './MobileToolbarPopover';
+import { ImagePreviewStrip } from '@/components/shared/ImagePreviewStrip';
+import { useImageUpload, type UseImageUploadOptions } from '@/hooks/useImageUpload';
+import type { Images } from '@/lib/images-schema';
 import type { AgentMode } from './types';
 
 type ChatInputProps = {
-  onSend: (message: string) => void;
+  onSend: (message: string, images?: Images) => Promise<boolean>;
   onStop?: () => void;
   disabled?: boolean;
   isStreaming?: boolean;
   placeholder?: string;
   slashCommands?: SlashCommand[];
+  /** Options passed to useImageUpload. */
+  imageUploadOptions: UseImageUploadOptions;
   /** Current mode for the toolbar */
   mode?: AgentMode;
   /** Current model for the toolbar */
@@ -64,11 +69,15 @@ export function ChatInput({
   availableVariants = [],
   showToolbar = false,
   initialValue,
+  imageUploadOptions,
 }: ChatInputProps) {
   const [value, setValue] = useState('');
   const [showAutocomplete, setShowAutocomplete] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const imageUpload = useImageUpload(imageUploadOptions);
 
   // Restore text into the textarea when initialValue changes (e.g. after a failed send).
   // Treats undefined as "no opinion" (skip), but empty string actively clears the field.
@@ -115,17 +124,30 @@ export function ChatInput({
     textarea.style.height = `${Math.min(textarea.scrollHeight, 200)}px`;
   }, [value]);
 
+  const sendMessage = useCallback(
+    async (message: string) => {
+      const trimmed = message.trim();
+      if (!trimmed || disabled) return false;
+      if (imageUpload.hasUploadingImages) return false;
+
+      const imagesData = imageUpload.getImagesData();
+      const accepted = await onSend(trimmed, imagesData);
+      if (!accepted) return false;
+
+      setValue('');
+      imageUpload.clearImages();
+      setShowAutocomplete(false);
+
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto';
+      }
+      return true;
+    },
+    [disabled, imageUpload, onSend]
+  );
+
   const handleSend = () => {
-    const trimmed = value.trim();
-    if (!trimmed || disabled) return;
-
-    onSend(trimmed);
-    setValue('');
-    setShowAutocomplete(false);
-
-    if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
-    }
+    void sendMessage(value);
   };
 
   const handleStop = () => {
@@ -140,12 +162,7 @@ export function ChatInput({
     setSelectedIndex(0);
 
     if (autoSend) {
-      // Send immediately
-      onSend(expansion);
-      setValue('');
-      if (textareaRef.current) {
-        textareaRef.current.style.height = 'auto';
-      }
+      void sendMessage(expansion);
     } else {
       // Just fill the input for editing
       setValue(expansion);
@@ -210,6 +227,19 @@ export function ChatInput({
     }
   };
 
+  const handlePaste = useCallback(
+    (e: React.ClipboardEvent) => {
+      const files = Array.from(e.clipboardData.items)
+        .filter(item => item.kind === 'file' && item.type.startsWith('image/'))
+        .map(item => item.getAsFile())
+        .filter((f): f is File => f !== null);
+      if (files.length > 0) {
+        imageUpload.addFiles(files);
+      }
+    },
+    [imageUpload]
+  );
+
   // Check if toolbar should be rendered (has callbacks and options)
   const hasToolbar = showToolbar && onModeChange && onModelChange && modelOptions.length > 0;
 
@@ -217,10 +247,36 @@ export function ChatInput({
     <div className="px-[max(1rem,calc(50%_-_27rem))] py-3 md:py-4">
       <div
         className={cn(
-          'overflow-hidden bg-muted/30 focus-within:ring-ring rounded-lg border focus-within:ring-2',
-          disabled && !isStreaming && 'opacity-60'
+          'relative overflow-hidden bg-muted/30 focus-within:ring-ring rounded-lg border focus-within:ring-2',
+          disabled && !isStreaming && 'opacity-60',
+          imageUpload.isDragging && 'ring-primary ring-2'
         )}
+        {...imageUpload.dragHandlers}
       >
+        {/* Image previews */}
+        {imageUpload.images.length > 0 && (
+          <div className="px-4 pt-3">
+            <ImagePreviewStrip
+              images={imageUpload.images}
+              onRemove={imageUpload.removeImage}
+              size="compact"
+            />
+          </div>
+        )}
+        {/* Hidden file input for image selection */}
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          multiple
+          className="hidden"
+          onChange={e => {
+            if (e.target.files) {
+              imageUpload.addFiles(e.target.files);
+              e.target.value = '';
+            }
+          }}
+        />
         {/* Textarea with slash command autocomplete */}
         <Popover open={showAutocomplete} onOpenChange={handleOpenChange}>
           <PopoverAnchor asChild>
@@ -229,6 +285,7 @@ export function ChatInput({
               value={value}
               onChange={e => setValue(e.target.value)}
               onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
               placeholder={placeholder}
               disabled={disabled}
               className="max-h-[200px] w-full resize-none overflow-y-auto border-0 bg-transparent p-4 pb-2 text-base focus:ring-0 focus:outline-none md:text-sm"
@@ -335,6 +392,19 @@ export function ChatInput({
             </div>
           )}
           <div className="flex-1" />
+          {!isStreaming && (
+            <UIButton
+              type="button"
+              variant="ghost"
+              size="icon"
+              onClick={() => fileInputRef.current?.click()}
+              disabled={disabled}
+              className="h-8 w-8 rounded-lg"
+              title="Attach images"
+            >
+              <Paperclip className="h-4 w-4" />
+            </UIButton>
+          )}
           {isStreaming ? (
             <UIButton
               type="button"
@@ -352,7 +422,7 @@ export function ChatInput({
               variant="primary"
               size="icon"
               onClick={handleSend}
-              disabled={disabled || !value.trim()}
+              disabled={disabled || !value.trim() || imageUpload.hasUploadingImages}
               className="h-8 w-8 rounded-lg"
             >
               <Send className="h-4 w-4" />

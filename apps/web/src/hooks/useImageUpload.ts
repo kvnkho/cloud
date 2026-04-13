@@ -22,11 +22,42 @@ export type ImageFile = {
   error?: string;
 };
 
+export type UploadUrlResult = {
+  signedUrl: string;
+  key: string;
+  expiresAt: string;
+};
+
+type ImageAllowedType = (typeof APP_BUILDER_IMAGE_ALLOWED_TYPES)[number];
+
+function isAllowedImageType(contentType: string): contentType is ImageAllowedType {
+  return APP_BUILDER_IMAGE_ALLOWED_TYPES.some(allowedType => allowedType === contentType);
+}
+
+export function buildImageUploadPath(messageUuid: string, pathPrefix?: string): string {
+  return pathPrefix ? `${pathPrefix}/${messageUuid}` : messageUuid;
+}
+
+type UploadUrlInput = {
+  messageUuid: string;
+  imageId: string;
+  contentType: ImageAllowedType;
+  contentLength: number;
+};
+
+type OrgUploadUrlInput = UploadUrlInput & { organizationId: string };
+
 export type UseImageUploadOptions = {
   messageUuid: string;
   organizationId?: string;
   maxImages?: number;
+  pathPrefix?: string;
   onImagesChange?: (images: ImageFile[]) => void;
+  /** Override the default app-builder upload mutations. */
+  getUploadUrl?: {
+    personal: (input: UploadUrlInput) => Promise<UploadUrlResult>;
+    organization: (input: OrgUploadUrlInput) => Promise<UploadUrlResult>;
+  };
 };
 
 export type UseImageUploadReturn = {
@@ -74,7 +105,9 @@ export function useImageUpload(options: UseImageUploadOptions): UseImageUploadRe
     messageUuid,
     organizationId,
     maxImages = APP_BUILDER_IMAGE_MAX_COUNT,
+    pathPrefix,
     onImagesChange,
+    getUploadUrl,
   } = options;
 
   const [images, setImages] = useState<ImageFile[]>([]);
@@ -85,12 +118,27 @@ export function useImageUpload(options: UseImageUploadOptions): UseImageUploadRe
 
   const trpc = useTRPC();
 
-  // Choose mutation based on context
+  // Default app-builder mutations (used when getUploadUrl is not provided)
   const { mutateAsync: personalMutateAsync } = useMutation(
     trpc.appBuilder.getImageUploadUrl.mutationOptions()
   );
   const { mutateAsync: orgMutateAsync } = useMutation(
     trpc.organizations.appBuilder.getImageUploadUrl.mutationOptions()
+  );
+
+  // Resolve which upload function to call
+  const getPresignedUrl = useCallback(
+    async (input: UploadUrlInput): Promise<UploadUrlResult> => {
+      if (getUploadUrl) {
+        return organizationId
+          ? getUploadUrl.organization({ ...input, organizationId })
+          : getUploadUrl.personal(input);
+      }
+      return organizationId
+        ? orgMutateAsync({ ...input, organizationId })
+        : personalMutateAsync(input);
+    },
+    [getUploadUrl, organizationId, orgMutateAsync, personalMutateAsync]
   );
 
   // Notify parent of images changes
@@ -124,11 +172,7 @@ export function useImageUpload(options: UseImageUploadOptions): UseImageUploadRe
   }, [images]);
 
   const validateFile = useCallback((file: File): string | null => {
-    if (
-      !APP_BUILDER_IMAGE_ALLOWED_TYPES.includes(
-        file.type as (typeof APP_BUILDER_IMAGE_ALLOWED_TYPES)[number]
-      )
-    ) {
+    if (!isAllowedImageType(file.type)) {
       return `Invalid file type: ${file.type}. Allowed: PNG, JPEG, WebP, GIF`;
     }
     if (file.size > APP_BUILDER_IMAGE_MAX_SIZE_BYTES) {
@@ -155,17 +199,17 @@ export function useImageUpload(options: UseImageUploadOptions): UseImageUploadRe
         // Update status to uploading
         updateImage({ status: 'uploading', progress: 0 });
 
-        // Get presigned URL from backend - use separate calls for type safety
-        const baseInput = {
+        // Get presigned URL from backend
+        const contentType = imageFile.file.type;
+        if (!isAllowedImageType(contentType)) {
+          throw new Error(`Invalid file type: ${contentType}`);
+        }
+        const result = await getPresignedUrl({
           messageUuid,
           imageId: imageFile.id,
-          contentType: imageFile.file.type as (typeof APP_BUILDER_IMAGE_ALLOWED_TYPES)[number],
+          contentType,
           contentLength: imageFile.file.size,
-        };
-
-        const result = organizationId
-          ? await orgMutateAsync({ ...baseInput, organizationId })
-          : await personalMutateAsync(baseInput);
+        });
 
         const { signedUrl, key } = result;
 
@@ -220,7 +264,7 @@ export function useImageUpload(options: UseImageUploadOptions): UseImageUploadRe
         uploadingIds.delete(imageFile.id);
       }
     },
-    [messageUuid, organizationId, orgMutateAsync, personalMutateAsync]
+    [messageUuid, getPresignedUrl]
   );
 
   // Start uploads for pending images
@@ -315,10 +359,10 @@ export function useImageUpload(options: UseImageUploadOptions): UseImageUploadRe
     if (completedFilenames.length === 0) return undefined;
 
     return {
-      path: messageUuid,
+      path: buildImageUploadPath(messageUuid, pathPrefix),
       files: completedFilenames,
     };
-  }, [messageUuid]);
+  }, [messageUuid, pathPrefix]);
 
   // Drag and drop handlers
   const handleDragEnter = useCallback((e: React.DragEvent) => {
