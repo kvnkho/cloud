@@ -97,7 +97,11 @@ import { IMPACT_ORDER_ID_MACRO } from '@/lib/impact';
  * Error codes whose messages may contain raw internal details (e.g. filesystem
  * paths) and should NOT be forwarded to the client.
  */
-const UNSAFE_ERROR_CODES = new Set(['config_read_failed', 'config_replace_failed']);
+const UNSAFE_ERROR_CODES = new Set([
+  'config_read_failed',
+  'config_replace_failed',
+  'gateway_controller_error',
+]);
 
 /**
  * Adopt a single orphaned subscription onto the given active personal instance.
@@ -2135,7 +2139,8 @@ export const kiloclawRouter = createTRPCRouter({
           if (err.statusCode === 409) {
             throw new TRPCError({
               code: 'CONFLICT',
-              message: message ?? 'A kilo CLI run is already in progress',
+              message: 'A kilo CLI run is already in progress',
+              cause: code ? new UpstreamApiError(code) : undefined,
             });
           }
         }

@@ -296,6 +296,7 @@ async function requireProviderCapability(
 }
 
 function statusCodeFromError(err: unknown): number {
+  const message = err instanceof Error ? err.message.replace(/^(?:[A-Za-z]+Error:\s*)+/, '') : '';
   if (
     typeof err === 'object' &&
     err !== null &&
@@ -305,6 +306,19 @@ function statusCodeFromError(err: unknown): number {
     const status = (err as { status: number }).status;
     if (status >= 400 && status < 600) return status;
   }
+  if (
+    typeof err === 'object' &&
+    err !== null &&
+    'cause' in err &&
+    typeof (err as { cause: unknown }).cause === 'object' &&
+    (err as { cause: unknown }).cause !== null &&
+    'status' in (err as { cause: { status?: unknown } }).cause &&
+    typeof (err as { cause: { status: unknown } }).cause.status === 'number'
+  ) {
+    const status = (err as { cause: { status: number } }).cause.status;
+    if (status >= 400 && status < 600) return status;
+  }
+  if (message === 'A kilo CLI run is already in progress') return 409;
   return 500;
 }
 
@@ -399,7 +413,15 @@ function sanitizeOpenclawConfigError(
     'code' in err &&
     typeof (err as { code?: unknown }).code === 'string'
       ? (err as { code: string }).code
-      : undefined;
+      : typeof err === 'object' &&
+            err !== null &&
+            'cause' in err &&
+            typeof (err as { cause: unknown }).cause === 'object' &&
+            (err as { cause: unknown }).cause !== null &&
+            'code' in (err as { cause: { code?: unknown } }).cause &&
+            typeof (err as { cause: { code?: unknown } }).cause.code === 'string'
+          ? (err as { cause: { code: string } }).cause.code
+          : undefined;
 
   console.error(`[platform] ${operation} failed:`, raw);
 
