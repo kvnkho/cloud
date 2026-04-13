@@ -30,6 +30,15 @@ function isNeedsRedeployError(error: unknown): boolean {
   );
 }
 
+function isRunInProgressError(error: unknown): boolean {
+  const code =
+    typeof error === 'object' && error !== null && 'data' in error
+      ? (error as { data?: { code?: unknown } }).data?.code
+      : undefined;
+
+  return code === 'CONFLICT';
+}
+
 export function StartKiloCliRunDialog({
   open,
   onOpenChange,
@@ -66,6 +75,14 @@ export function StartKiloCliRunDialog({
         onSuccess: data => {
           onOpenChange(false);
           router.push(`/claw/kilo-cli-run/${data.id}`);
+        },
+        onError: err => {
+          toast.error(
+            isRunInProgressError(err)
+              ? 'A Kilo CLI run is already in progress.'
+              : 'Failed to start recovery run',
+            { duration: 10000 }
+          );
         },
       }
     );
@@ -168,7 +185,7 @@ export function StartKiloCliRunDialog({
                 onKeyDown={e => {
                   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                     e.preventDefault();
-                    handleStart();
+                    void handleStart();
                   }
                 }}
               />
@@ -183,7 +200,7 @@ export function StartKiloCliRunDialog({
                 Cancel
               </Button>
               <Button
-                onClick={handleStart}
+                onClick={() => void handleStart()}
                 disabled={!machineReady || !prompt.trim() || startMutation.isPending}
                 className="bg-emerald-600 text-white hover:bg-emerald-700"
               >
