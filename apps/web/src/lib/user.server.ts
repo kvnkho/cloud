@@ -50,7 +50,8 @@ import { linkAccountToExistingUser } from '@/lib/user';
 import type { FailureResult } from '@/lib/maybe-result';
 import { failureResult, whenOk } from '@/lib/maybe-result';
 import type { AuthErrorType } from '@/lib/auth/constants';
-import { hosted_domain_specials, SSO_SIGNIN_PATH } from '@/lib/auth/constants';
+import { hosted_domain_specials } from '@/lib/auth/constants';
+import { authFailureRedirectUrl, ssoSignInRedirectUrl } from '@/lib/auth/redirect-urls';
 import {
   GITHUB_CLIENT_ID,
   GITHUB_CLIENT_SECRET,
@@ -526,14 +527,8 @@ const authOptions: NextAuthOptions = {
       let accountInfo: CreateOrUpdateUserArgs | undefined;
       let isAccountLinking: boolean | null = null;
       let linkingSession: AccountLinkingSession | null = null;
-      const redirectUrlForCode = (error: AuthErrorType, email?: string): string => {
-        const baseUrl = isAccountLinking ? '/connected-accounts' : '/users/sign_in';
-        const params = new URLSearchParams({ error });
-        if (email) {
-          params.set('email', email);
-        }
-        return `${baseUrl}?${params.toString()}`;
-      };
+      const redirectUrlForCode = (error: AuthErrorType): string =>
+        authFailureRedirectUrl(error, Boolean(isAccountLinking));
       try {
         if (!account) return `TRAP: No account found`;
 
@@ -557,7 +552,7 @@ const authOptions: NextAuthOptions = {
         const domain = getLowerDomainFromEmail(accountInfo.google_user_email);
 
         if (!domain) {
-          return redirectUrlForCode('USER-NOT-FOUND', accountInfo.google_user_email);
+          return redirectUrlForCode('USER-NOT-FOUND');
         }
 
         if (isEmailBlacklistedByDomain(accountInfo.google_user_email)) {
@@ -566,7 +561,7 @@ const authOptions: NextAuthOptions = {
             accountInfo
           );
 
-          return redirectUrlForCode(`BLOCKED`, accountInfo.google_user_email);
+          return redirectUrlForCode(`BLOCKED`);
         }
 
         let domainToCheck = domain;
@@ -576,7 +571,7 @@ const authOptions: NextAuthOptions = {
 
         // Block new signups from blocked TLDs (existing users can still sign in)
         if (!existingUser && isBlockedTLD(accountInfo.google_user_email)) {
-          return redirectUrlForCode(`BLOCKED`, accountInfo.google_user_email);
+          return redirectUrlForCode(`BLOCKED`);
         }
 
         if (existingUser) {
@@ -597,11 +592,7 @@ const authOptions: NextAuthOptions = {
             (await doesOrgWithSSODomainExist(domainToCheck));
 
           if (redir) {
-            // Include email in redirect so it can be auto-filled on SSO sign-in page
-            const emailParam = accountInfo.google_user_email
-              ? `&email=${encodeURIComponent(accountInfo.google_user_email)}`
-              : '';
-            return SSO_SIGNIN_PATH + `?domain=${encodeURIComponent(domainToCheck)}${emailParam}`; // redirect to SSO sign-in page
+            return ssoSignInRedirectUrl(domainToCheck);
           }
         }
 
@@ -687,7 +678,7 @@ const authOptions: NextAuthOptions = {
               }
             );
           }
-          return redirectUrlForCode(result.error, accountInfo.google_user_email);
+          return redirectUrlForCode(result.error);
         }
 
         if (result.user.blocked_reason) {
