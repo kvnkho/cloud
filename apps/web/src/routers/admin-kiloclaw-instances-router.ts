@@ -608,8 +608,8 @@ export const adminKiloclawInstancesRouter = createTRPCRouter({
     .input(
       z.object({
         userId: z.string().min(1),
-        instanceId: z.string().uuid().optional(),
-        runId: z.string().uuid(),
+        instanceId: z.uuid().optional(),
+        runId: z.uuid(),
       })
     )
     .query(async ({ input }) => {
@@ -706,8 +706,8 @@ export const adminKiloclawInstancesRouter = createTRPCRouter({
     .input(
       z.object({
         userId: z.string().min(1),
-        instanceId: z.string().uuid().optional(),
-        runId: z.string().uuid(),
+        instanceId: z.uuid().optional(),
+        runId: z.uuid(),
       })
     )
     .mutation(async ({ input, ctx }) => {
