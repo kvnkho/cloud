@@ -3987,6 +3987,7 @@ export type NewBotRequest = typeof bot_requests.$inferInsert;
 // ─── KiloClaw CLI Runs ──────────────────────────────────────────────
 
 export type KiloClawCliRunStatus = 'running' | 'completed' | 'failed' | 'cancelled';
+export type KiloClawCliRunInitiatedBy = 'admin' | 'user';
 
 export const kiloclaw_cli_runs = pgTable(
   'kiloclaw_cli_runs',
@@ -4003,6 +4004,7 @@ export const kiloclaw_cli_runs = pgTable(
     status: text().$type<KiloClawCliRunStatus>().notNull().default('running'),
     exit_code: integer(),
     output: text(),
+    initiated_by: text().$type<KiloClawCliRunInitiatedBy>().notNull().default('user'),
     started_at: timestamp({ withTimezone: true, mode: 'string' }).defaultNow().notNull(),
     completed_at: timestamp({ withTimezone: true, mode: 'string' }),
   },
@@ -4010,6 +4012,7 @@ export const kiloclaw_cli_runs = pgTable(
     index('IDX_kiloclaw_cli_runs_user_id').on(table.user_id),
     index('IDX_kiloclaw_cli_runs_started_at').on(table.started_at),
     index('IDX_kiloclaw_cli_runs_instance_id').on(table.instance_id),
+    index('IDX_kiloclaw_cli_runs_initiated_by').on(table.initiated_by),
   ]
 );
 
